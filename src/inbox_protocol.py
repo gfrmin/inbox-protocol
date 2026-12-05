@@ -28,7 +28,7 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 LIMITS = {
     "id": 120,
     "title": 120,
@@ -37,6 +37,7 @@ LIMITS = {
     "options": 4,
     "option_id": 24,
     "option_label": 24,
+    "text": 3000,
     "hold_max": 3600,
     "hold_outward_min": 60,
     "expires_days": 30,
@@ -106,14 +107,33 @@ def _text(value: object, what: str, limit: int, lines: bool = False, least: int 
 
 
 def _option(value: object) -> dict:
-    if not isinstance(value, Mapping) or set(value) != {"id", "label"}:
-        raise ValueError("an option is an id and a label")
+    if not isinstance(value, Mapping) or set(value) - {"text"} != {"id", "label"}:
+        raise ValueError("an option is an id and a label, and may carry text")
     if not isinstance(value["id"], str) or not OPTION_RE.fullmatch(value["id"]):
         raise ValueError("an option's id is 1 to 24 of a-z, 0-9 and -")
     label = _text(value["label"], "label", LIMITS["option_label"])
     if not visible(label):
         raise ValueError("label: something that shows")
-    return {"id": value["id"], "label": label}
+    if "text" not in value:
+        return {"id": value["id"], "label": label}
+    box = value["text"]
+    if not isinstance(box, Mapping) or set(box) != {"prefill"}:
+        raise ValueError("an option's text is a prefill")
+    prefill = _text(box["prefill"], "prefill", LIMITS["text"], lines=True, least=0)
+    return {"id": value["id"], "label": label, "text": {"prefill": prefill}}
+
+
+def _words(value: object) -> bool:
+    """Whether an answer's text is what an inbox may hand on: the owner's words, by the
+    inbox's own rule, so a code point this client's Unicode has not assigned is kept."""
+    return (
+        isinstance(value, str)
+        and len(value) <= LIMITS["text"]
+        and visible("".join(c for c in value if c not in IN_BODY))
+        and all(
+            c in ALLOWED or c in IN_BODY or unicodedata.category(c) not in REFUSED for c in value
+        )
+    )
 
 
 def checked(item: Mapping) -> dict:
@@ -155,6 +175,8 @@ def checked(item: Mapping) -> dict:
     }
     if len({o["id"] for o in found["options"]}) != len(found["options"]):
         raise ValueError("options: each id once")
+    if sum("text" in o for o in found["options"]) > 1:
+        raise ValueError("options: text on one at most")
     return {k: v for k, v in found.items() if k == "title" or v != DEFAULTS[k]}
 
 
@@ -266,12 +288,15 @@ class Inbox:
             raise
 
     def answers(self, wait: int = 0) -> list[dict]:
-        """What the owner chose and this agent has not taken, oldest first: {id, option, at}. Each
-        comes again until it is taken, so act by its id: acted on already, it is only taken."""
+        """What the owner chose and this agent has not taken, oldest first: {id, option, at}, and
+        `text`, the owner's words, when the option chosen carries a text box. Each comes again
+        until it is taken, so act by its id: acted on already, it is only taken."""
         held = min(max(wait, 0), LIMITS["wait_max"])
         found = self._call("GET", "answers", wait=held).get("answers")
         whole = isinstance(found, list) and all(
-            isinstance(a, dict) and all(isinstance(a.get(k), str) for k in ("id", "option", "at"))
+            isinstance(a, dict)
+            and all(isinstance(a.get(k), str) for k in ("id", "option", "at"))
+            and ("text" not in a or _words(a["text"]))
             for a in found
         )
         if not whole:

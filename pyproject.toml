@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "inbox-protocol"
-version = "1.0.0"
+version = "1.1.0"
 description = "How a program that runs on its own asks one person to choose, and gets the answer: the protocol, and a client in one standard-library file."
 readme = "README.md"
 license = "MIT"

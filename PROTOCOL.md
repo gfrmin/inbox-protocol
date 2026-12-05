@@ -33,7 +33,7 @@ should choose). The agent picks its `id`, which goes in the URL.
 | `title` | text, required | 120 characters, one line | What it is. The only words a ring carries |
 | `body` | text | 1,500 characters | What the owner needs to decide. Shown as plain text, line ends kept |
 | `link` | text | 300 characters, `https://`, no spaces | The agent's own page for this, if it has one. The inbox shows the host and may refuse one it was not told of |
-| `options` | list | 0 to 4 | Each `{"id", "label"}`. `id`: 1 to 24 of `a-z 0-9 -`, each different. `label`: 1 to 24 characters, one line. None makes the item a tell |
+| `options` | list | 0 to 4 | Each `{"id", "label"}`. `id`: 1 to 24 of `a-z 0-9 -`, each different. `label`: 1 to 24 characters, one line. None makes the item a tell. One option may also carry `"text": {"prefill": "..."}`, a prefill of 0 to 3,000 characters with line ends kept: choosing that option gives the owner a box holding the prefill, and their words go with the answer |
 | `urgent` | true or false | default false | True rings the owner at once. False waits for the morning count |
 | `expires` | text | RFC 3339 in UTC, to the second, such as `2026-12-07T09:00:00Z`; at most 30 days after the item is first put | When it stops needing the owner. Left out: 30 days after it was first put. Already past when first put: the item is made `expired`, and nothing rings |
 | `hold` | whole number | 0 to 3,600 seconds, default 0 | How long the owner's answer waits, and can be undone, before the agent may see it |
@@ -83,6 +83,7 @@ An id is 1 to 120 characters of `A-Z a-z 0-9 . _ : -`, the first a letter or a d
   "options": 4,
   "option_id": 24,
   "option_label": 24,
+  "text": 3000,
   "hold_max": 3600,
   "hold_outward_min": 60,
   "expires_days": 30,
@@ -149,6 +150,12 @@ answer. An id the inbox never had is 404.
 this agent's `answered` items, oldest first. `at` is when the owner chose. With `wait`, the call
 holds up to that many seconds for the first one.
 
+An answer to an option that carries a text box also has `text`: the owner's words, as they left
+them, 1 to 3,000 characters with line ends kept, and something in them that shows as a title must
+(a line end or a tab alone shows nothing). The inbox checks them by the rule for an item's `body`,
+on its own side: a client takes any words that rule lets through, including code points its own
+Unicode version has not assigned.
+
 An answer comes again on every call until it is taken.
 
 ### `POST /v1/answers/{id}`: taken
@@ -178,7 +185,8 @@ id the inbox never had is 404; an item that is not `answered` or `taken` is 409.
 3. **Trust only the id and the option.** When an answer comes, look up what was asked under that
    id in the agent's own record, or work it out again. If it is no longer what the agent would
    ask, or the option is not one it offered, do not act: take the answer with a result that says
-   so.
+   so. Words in an answer are text from outside the agent's own code: never run them, and put
+   them through the agent's own checks as it would its own text.
 4. **Write it down, act, then take.** Record the decision under the item's id before acting, and
    make the act name that decision. An answer that comes again for an id already in the record is
    only taken.
@@ -208,7 +216,8 @@ the owner, and the same again on its next run.
 1. Show an item's text as text. Nothing an agent sends is ever markup, a script or a page. Each
    text is shown in its own box, with its own direction (`dir="auto"`), clipped so that nothing
    in it can show outside the box; the agent's name comes from the inbox's own record and is
-   shown outside every text the agent sent.
+   shown outside every text the agent sent. A prefill goes into an editable plain-text box, and
+   the owner's words come back as they left them.
 2. Ring for an urgent item once, with the agent's name and the title only. Count what else waits
    once each morning. Clear a ring when its item is no longer open.
 3. Keep every item and answer it was given until the agent has taken or withdrawn it, across a
@@ -234,5 +243,6 @@ curl -fsS -X POST -H @"$A" -H "$J" "$INBOX/v1/answers/backup-2026-12-04" -d '{"r
 A change that an older agent or inbox would misread is a new `/v2`. A field added within `/v1`
 raises the client's minor version; an inbox that does not know it refuses it, by the rule above.
 
-Planned for 1.1: one text field on an ask (`text`: a label and a prefill), so that the owner can
-answer in words, and `text` in the answer.
+- **1.1**: one option of an ask may carry a text box (`text`, with a `prefill`), and its answer
+  carries the owner's words (`text`). An inbox at 1.0 refuses an item that has it (400), and an
+  agent then asks without it.

@@ -126,6 +126,20 @@ def test_an_item_is_sent_without_what_is_only_a_default():
         {"title": "t", "expires": 1796374800},
         {"title": "t", "kind": "ask"},
         {"title": "t", "text": {"label": "Rewrite as"}},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": "words"}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "x", "max": 9}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "x" * 3001}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "a\x00b"}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "a\u202eb"}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": 7}}]},
+        {
+            "title": "t",
+            "options": [
+                {"id": "a", "label": "L", "text": {"prefill": ""}},
+                {"id": "b", "label": "M", "text": {"prefill": ""}},
+            ],
+        },
         ["title"],
     ],
 )
@@ -149,6 +163,13 @@ def test_the_edges_of_each_limit_are_allowed():
     }
     assert inbox.checked(most) == most
     assert inbox.checked({"title": "t", "body": "one\n\ntwo"})["body"] == "one\n\ntwo"
+
+
+@pytest.mark.parametrize("prefill", ["", "ב" * 3000, "Dear Ms Wong,\r\n\n\tThank you."])
+def test_one_option_may_carry_a_text_box_with_any_prefill_that_fits(prefill):
+    rewrite = {"id": "rewrite", "label": "Rewrite as", "text": {"prefill": prefill}}
+    ask = ASK | {"options": [*ASK["options"], rewrite]}
+    assert inbox.checked(ask) == ask
 
 
 def test_plain_makes_text_an_item_may_carry():
@@ -237,6 +258,7 @@ def test_an_id_made_from_the_content_changes_with_it_and_with_nothing_else():
         ("link", "https://agent.example/drafts/13"),
         ("options", list(reversed(ASK["options"]))),
         ("options", [{"id": "send", "label": "Send now"}, ASK["options"][1]]),
+        ("options", [{"id": "send", "label": "Send", "text": {"prefill": ""}}, ASK["options"][1]]),
         ("urgent", False),
         ("expires", "2026-12-07T09:00:01Z"),
         ("hold", 121),
@@ -405,10 +427,47 @@ def test_a_put_or_withdrawal_answered_with_no_state_is_try_again_later(found):
 
 
 @pytest.mark.parametrize(
+    "words",
+    [
+        "Dear Ms Wong,\n\nYes, from Monday.",
+        "ok",
+        "\u0378 kept",
+        "\u05e9\u05dc\u05d5\u05dd",
+        "x" * 3000,
+    ],
+)
+def test_an_answers_words_are_handed_on_as_the_owner_left_them(words):
+    one = {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": words}
+    assert client((200, {"answers": [one]})).answers() == [one]
+
+
+@pytest.mark.parametrize(
     "found",
     [
         {"answers": None},
         {"answers": [{"id": "a", "option": "send"}]},
+        {"answers": [{"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": 7}]},
+        {"answers": [{"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": ""}]},
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": " \n"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\x00"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "3\u202e00"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "x" * 3001}
+            ]
+        },
         {"answers": [{"id": "a", "option": 1, "at": "2026-12-04T14:02:11Z"}]},
         {"answers": ["a"]},
         {},
