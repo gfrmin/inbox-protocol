@@ -30,6 +30,11 @@ jobs:
         run: |
           uv run --isolated --no-editable --python 3.12 --with pytest pytest tests -q
           uv run --isolated --no-editable --python 3.14 --with pytest pytest tests -q
+      - name: The client and an inbox agree across Unicode versions (3.12 and 3.14)
+        run: |
+          uv run --isolated --no-project --python 3.12 python tools/categories.py /tmp/u312.json
+          uv run --isolated --no-project --python 3.14 python tools/categories.py /tmp/u314.json
+          python3 tools/agree.py /tmp/u312.json /tmp/u314.json
       - name: The wheel holds the one module
         run: |
           uv build --wheel --out-dir dist

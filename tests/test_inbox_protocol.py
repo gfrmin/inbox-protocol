@@ -164,8 +164,6 @@ def test_plain_makes_text_an_item_may_carry():
 @pytest.mark.parametrize(
     "text",
     [
-        "\u0378 unassigned",
-        "\U0001fae9 new in Unicode 16",
         "👨\u200d👩\u200d👧 joined",
         "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",  # Persian, with a ZWNJ
         "😀" * 120,
@@ -174,7 +172,7 @@ def test_plain_makes_text_an_item_may_carry():
         "\u3000a",
     ],
 )
-def test_text_that_fits_whatever_the_unicode_version(text):
+def test_text_that_fits(text):
     assert inbox.checked({"title": text}) == {"title": text}
 
 
@@ -190,6 +188,7 @@ def test_a_body_keeps_its_line_ends_and_tabs(body):
     [
         "a\u202eb",
         "a\u2066b\u2069",
+        "\u0378 unassigned in every version",
         "Limit \u200f300 \u2192 3000",
         "\u05e9\u05dc\u05d5\u05dd\u200f",  # Hebrew ending in a right-to-left mark
         "a\u061cb",

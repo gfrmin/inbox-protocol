@@ -50,6 +50,7 @@ OPTION_RE = re.compile(r"[a-z0-9-]{1,24}")
 TOKEN_RE = re.compile(r"[!-~]+")
 STATES = frozenset({"open", "answered", "taken", "seen", "withdrawn", "expired"})
 REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})  # Unicode general categories
+STRICT = REFUSED | {"Cn"}  # the client refuses what its own Unicode version has not assigned
 ALLOWED = frozenset({"\u200c", "\u200d"})  # the joiners
 UNSEEN = frozenset({"Zs", "Mn", "Mc", "Me"})  # alone, these show nothing
 IN_BODY = frozenset({"\n", "\r", "\t"})
@@ -72,11 +73,12 @@ class Refused(Exception):
 
 
 def fits(c: str, lines: bool = False) -> bool:
-    """A character an item's text may hold (PROTOCOL.md, "An item"). An unassigned code point
-    fits, so that an agent and an inbox on different Unicode versions agree."""
+    """A character this client lets an item's text hold (PROTOCOL.md, "An item"). Stricter
+    than an inbox, which also allows code points unassigned in its own Unicode version: so
+    whatever this client sends, an inbox on any version accepts."""
     if c in ALLOWED or (lines and c in IN_BODY):
         return True
-    return unicodedata.category(c) not in REFUSED
+    return unicodedata.category(c) not in STRICT
 
 
 def visible(text: str) -> bool:

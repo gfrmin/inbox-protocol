@@ -17,4 +17,7 @@ examples use `example` hosts.
   `-p no:cacheprovider`.
 - Run before pushing: `uvx ruff@0.17.5 check .`, `uvx ruff@0.17.5 format --check .`, and
   `uv run --isolated --no-editable --with pytest pytest tests -q`.
+- CI also checks, over every code point, that what the client accepts on one Unicode version an
+  inbox accepts on another (`tools/categories.py`, `tools/agree.py`). When a new Python comes
+  out, add it there.
 - Worktrees go under `~/git/worktrees/inbox-protocol/<name>`.

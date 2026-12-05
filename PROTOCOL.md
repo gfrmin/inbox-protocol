@@ -47,8 +47,12 @@ and paragraph separators), except:
 
 So direction marks, overrides, embeddings and isolates are refused: each can reorder what the
 owner reads ("300 → 3000" shown as "3000 → 300") with nothing to show it. Every space separator
-(Zs) is allowed. An unassigned code point is allowed, so that an agent and an inbox on different
-Unicode versions agree.
+(Zs) is allowed.
+
+Agents and the inbox may run on different Unicode versions. **The inbox** allows a code point
+unassigned in its own version, and counts it as showing. **The client** is stricter: it refuses a
+code point unassigned in its own version (`plain()` makes it a space). So whatever the client
+sends, an inbox on any version accepts.
 
 A `title` and an option's `label` must show something: at least one character that is not a
 space separator, a joiner or a combining mark (Zs, Mn, Mc, Me).
