@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inbox-protocol"
+version = "1.0.0"
+description = "How a program that runs on its own asks one person to choose, and gets the answer: the protocol, and a client in one standard-library file."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["inbox_protocol"]
+
+[tool.uv]
+# Rebuild when the client changes, not only when this file does: the tests run the installed
+# copy, and a stale build would test the last version.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/*.py" }]
