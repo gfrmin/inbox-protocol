@@ -1,0 +1,375 @@
+"""The client (src/inbox_protocol.py) on its own, with no server: what it checks before the
+wire, the ids it makes, what it sends, and what it makes of each answer. An inbox is tested
+where it lives, and its own tests drive it with this client.
+
+The client is imported as installed, so these tests also show that the package installs it.
+"""
+
+from __future__ import annotations
+
+import http.client
+import io
+import json
+import re
+import tomllib
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+import inbox_protocol as inbox
+
+ROOT = Path(__file__).resolve().parent.parent
+
+ASK = {
+    "title": "Send the reply to Chan?",
+    "body": "Hello Mr Chan,\nYour report is attached.",
+    "link": "https://agent.example/drafts/12",
+    "options": [{"id": "send", "label": "Send"}, {"id": "reject", "label": "Reject"}],
+    "urgent": True,
+    "expires": "2026-12-07T09:00:00Z",
+    "hold": 120,
+}
+
+
+class Wire:
+    """In place of the network: what was asked, and the answers to give in turn."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def __call__(self, request, timeout):
+        body = json.loads(request.data) if request.data else None
+        self.asked.append((request.get_method(), request.full_url, body, timeout))
+        self.headers = dict(request.header_items())
+        status, said = self.answers.pop(0)
+        if isinstance(said, Exception):
+            raise said
+        raw = said if isinstance(said, bytes) else json.dumps(said).encode()
+        if status >= 300:
+            raise urllib.error.HTTPError(request.full_url, status, "no", {}, io.BytesIO(raw))
+        return io.BytesIO(raw)
+
+
+def client(*answers):
+    made = inbox.Inbox("https://inbox.example:6170/", "tok-3f9a")
+    made.open = Wire(*answers)
+    return made
+
+
+# --- the document and the client say the same numbers --------------------------------------
+
+
+def test_the_limits_are_the_protocols():
+    text = (ROOT / "PROTOCOL.md").read_text()
+    (block,) = re.findall(r"### Limits, as data\n.*?```json\n(.*?)```", text, re.S)
+    assert json.loads(block) == inbox.LIMITS
+    assert f"1 to {inbox.LIMITS['id']} characters of `A-Z a-z 0-9 . _ : -`" in text
+    assert inbox.ID_RE.pattern == r"[A-Za-z0-9._:-]{1,120}"
+    assert "# The inbox protocol, version 1\n" in text and inbox.VERSION.startswith("1.")
+
+
+def test_the_version_is_the_packages():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert project["version"] == inbox.VERSION
+    assert project["dependencies"] == []
+
+
+# --- an item, before the wire ---------------------------------------------------------------
+
+
+def test_an_item_is_sent_without_what_is_only_a_default():
+    assert inbox.checked({"title": "Backup failed"}) == {"title": "Backup failed"}
+    spelled = {"title": "Backup failed", **inbox.DEFAULTS}
+    assert inbox.checked(spelled) == {"title": "Backup failed"}
+    assert inbox.checked(ASK) == ASK
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {},
+        {"title": ""},
+        {"title": "x" * 121},
+        {"title": "two\nlines"},
+        {"title": "a\x00b"},
+        {"title": 7},
+        {"title": "t", "body": "x" * 1501},
+        {"title": "t", "body": "a\tb"},
+        {"title": "t", "link": "http://box.example/"},
+        {"title": "t", "link": "https://box.example/a b"},
+        {"title": "t", "link": "https://" + "x" * 300},
+        {"title": "t", "options": [{"id": f"o{n}", "label": "L"} for n in range(5)]},
+        {"title": "t", "options": [{"id": "a", "label": "L"}, {"id": "a", "label": "M"}]},
+        {"title": "t", "options": [{"id": "Send", "label": "L"}]},
+        {"title": "t", "options": [{"id": "a" * 25, "label": "L"}]},
+        {"title": "t", "options": [{"id": "a", "label": ""}]},
+        {"title": "t", "options": [{"id": "a", "label": "x" * 25}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "style": "danger"}]},
+        {"title": "t", "options": "send"},
+        {"title": "t", "urgent": 1},
+        {"title": "t", "hold": -1},
+        {"title": "t", "hold": 3601},
+        {"title": "t", "hold": True},
+        {"title": "t", "hold": 1.5},
+        {"title": "t", "expires": "2026-12-07"},
+        {"title": "t", "expires": "2026-12-7T9:00:00Z"},
+        {"title": "t", "expires": "2026-13-07T09:00:00Z"},
+        {"title": "t", "expires": "2026-12-07T09:00:00+08:00"},
+        {"title": "t", "expires": 1796374800},
+        {"title": "t", "kind": "ask"},
+        {"title": "t", "text": {"label": "Rewrite as"}},
+        ["title"],
+    ],
+)
+def test_what_the_inbox_would_refuse_is_said_before_the_wire(wrong):
+    with pytest.raises(ValueError):
+        inbox.checked(wrong)
+    made = client()
+    with pytest.raises(ValueError):
+        made.put("a-1", wrong)
+    assert made.open.asked == []
+
+
+def test_the_edges_of_each_limit_are_allowed():
+    most = {
+        "title": "x" * 120,
+        "body": "ב" * 1500,
+        "link": "https://" + "x" * 292,
+        "options": [{"id": "a" * 24, "label": "x" * 24}]
+        + [{"id": f"o{n}", "label": "L"} for n in range(3)],
+        "hold": 3600,
+    }
+    assert inbox.checked(most) == most
+    assert inbox.checked({"title": "t", "body": "one\n\ntwo"})["body"] == "one\n\ntwo"
+
+
+def test_plain_makes_text_an_item_may_carry():
+    assert inbox.plain("  a\x00b\tc \n d  ", 120) == "a b c d"
+    assert inbox.plain("one  \n\n two\x07", 1500, lines=True) == "one\n\ntwo"
+    assert inbox.plain("x" * 130, 120) == "x" * 119 + "…"
+    for text, lines in (("a‍b", False), ("line\nline", True), ("x" * 5000, True)):
+        limit = inbox.LIMITS["body" if lines else "title"]
+        key = "body" if lines else "title"
+        assert inbox.checked({"title": "t", key: inbox.plain(text, limit, lines)})
+
+
+# --- ids ----------------------------------------------------------------------------------------
+
+
+def test_an_id_made_from_the_content_changes_with_it_and_with_nothing_else():
+    name = inbox.ident("draft", ASK)
+    assert re.fullmatch(r"draft\.[0-9a-f]{16}", name) and inbox.ID_RE.fullmatch(name)
+    reordered = dict(reversed(list(ASK.items())))
+    assert inbox.ident("draft", reordered) == name
+    assert inbox.ident("draft", {"title": "t", **inbox.DEFAULTS}) == inbox.ident(
+        "draft", {"title": "t"}
+    )
+    for field, other in (
+        ("title", "Send the reply to Chan!"),
+        ("body", "Hello Mr Chan,\nYour report is attached"),
+        ("link", "https://agent.example/drafts/13"),
+        ("options", list(reversed(ASK["options"]))),
+        ("options", [{"id": "send", "label": "Send now"}, ASK["options"][1]]),
+        ("urgent", False),
+        ("expires", "2026-12-07T09:00:01Z"),
+        ("hold", 121),
+    ):
+        assert inbox.ident("draft", ASK | {field: other}) != name, field
+    assert inbox.ident("find", ASK) != name
+
+
+def test_an_id_that_is_no_id_is_not_made_or_sent():
+    with pytest.raises(ValueError):
+        inbox.ident("a b", ASK)
+    with pytest.raises(ValueError):
+        inbox.ident("x" * 104, ASK)
+    made = client()
+    for name in ("", "a b", "a/b", "ב", "x" * 121):
+        with pytest.raises(ValueError):
+            made.put(name, {"title": "t"})
+    assert made.open.asked == []
+
+
+def test_sync_puts_what_is_wanted_and_withdraws_what_is_not():
+    wanted = {"a": {}, "b": {}, "c": {}}
+    showing = {"b": "open", "c": "answered", "d": "open", "e": "answered"}
+    assert inbox.sync(wanted, showing) == (["a"], ["d", "e"])
+    assert inbox.sync([], []) == ([], [])
+    assert inbox.sync(["a"], ["a"]) == ([], [])
+
+
+# --- the calls ----------------------------------------------------------------------------------
+
+
+def test_put_sends_the_item_and_answers_its_state():
+    made = client((200, {"state": "open"}), (200, {"state": "taken"}))
+    assert made.put("draft.12:a_b-c", ASK) == "open"
+    method, url, body, timeout = made.open.asked[0]
+    assert (method, url) == ("PUT", "https://inbox.example:6170/v1/items/draft.12%3Aa_b-c")
+    assert body == ASK and timeout == 20.0
+    assert made.open.headers["Authorization"] == "Bearer tok-3f9a"
+    assert made.put("draft.12:a_b-c", {"title": "t", "hold": 0}) == "taken"
+    assert made.open.asked[1][2] == {"title": "t"}
+
+
+def test_other_content_under_an_id_is_refused_with_the_items_state():
+    made = client((409, {"error": "other content under this id", "state": "open"}))
+    with pytest.raises(inbox.Refused) as no:
+        made.put("a-1", {"title": "t"})
+    assert (no.value.status, no.value.state) == (409, "open")
+    assert "other content" in str(no.value)
+
+
+def test_items_are_the_ids_and_states_of_what_is_not_closed():
+    showing = [{"id": "a", "state": "open"}, {"id": "b", "state": "answered"}]
+    made = client((200, {"items": showing}), (200, {"items": []}))
+    assert made.items() == {"a": "open", "b": "answered"}
+    assert made.open.asked[0][:3] == ("GET", "https://inbox.example:6170/v1/items", None)
+    assert made.items() == {}
+
+
+def test_withdraw_answers_the_state_and_none_for_what_the_inbox_never_had():
+    made = client((200, {"state": "withdrawn"}), (200, {"state": "taken"}), (404, {"error": "no"}))
+    assert made.withdraw("a") == "withdrawn"
+    assert made.open.asked[0][:2] == ("DELETE", "https://inbox.example:6170/v1/items/a")
+    assert made.withdraw("a") == "taken"
+    assert made.withdraw("never") is None
+
+
+def test_answers_wait_no_longer_than_the_protocol_allows():
+    one = {"id": "a", "option": "send", "at": "2026-12-04T14:02:11Z"}
+    made = client((200, {"answers": [one]}), (200, {"answers": []}), (200, {"answers": []}))
+    assert made.answers() == [one]
+    assert made.open.asked[0][1] == "https://inbox.example:6170/v1/answers"
+    assert made.answers(wait=50) == []
+    assert made.open.asked[1][1].endswith("/v1/answers?wait=50") and made.open.asked[1][3] == 70.0
+    made.answers(wait=600)
+    assert made.open.asked[2][1].endswith("?wait=55") and made.open.asked[2][3] == 75.0
+
+
+def test_took_says_what_was_done_in_one_line_that_fits():
+    made = client((200, {"state": "taken"}), (200, {"state": "taken"}), (200, {"state": "taken"}))
+    made.took("a", "sent 14:02")
+    assert made.open.asked[0][:3] == (
+        "POST",
+        "https://inbox.example:6170/v1/answers/a",
+        {"result": "sent 14:02"},
+    )
+    made.took("a")
+    assert made.open.asked[1][2] == {}
+    made.took("a", "not sent:\nthe draft changed " + "x" * 300)
+    said = made.open.asked[2][2]["result"]
+    assert len(said) == 200 and "\n" not in said and said.endswith("…")
+
+
+def test_taking_what_the_inbox_no_longer_holds_as_answered_is_let_go():
+    made = client((404, {"error": "nothing here"}), (409, {"error": "not answered"}))
+    made.took("gone")
+    made.took("withdrawn-since")
+    assert len(made.open.asked) == 2
+
+
+# --- when it goes wrong -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("status", [408, 425, 429, 500, 502, 503, 504])
+def test_the_inboxs_own_trouble_is_try_again_later(status):
+    made = client((status, {"error": "busy"}))
+    with pytest.raises(inbox.Unwell):
+        made.answers()
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 413])
+def test_what_was_asked_wrongly_is_never(status):
+    made = client((status, {"error": "no"}))
+    with pytest.raises(inbox.Refused) as no:
+        made.put("a", {"title": "t"})
+    assert no.value.status == status and no.value.state is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        TimeoutError(),
+        ConnectionResetError(),
+        OSError("no route"),
+        http.client.IncompleteRead(b"{"),
+        http.client.BadStatusLine("HTTP/9"),
+        b"<html>",
+        b"[]",
+        b'"open"',
+    ],
+)
+def test_no_answer_or_one_that_is_no_object_is_try_again_later(said):
+    made = client((200, said))
+    with pytest.raises(inbox.Unwell):
+        made.items()
+
+
+@pytest.mark.parametrize("found", [{}, {"state": None}, {"state": "Open"}, {"state": "gone"}])
+def test_a_put_or_withdrawal_answered_with_no_state_is_try_again_later(found):
+    with pytest.raises(inbox.Unwell):
+        client((200, found)).put("a", {"title": "t"})
+    with pytest.raises(inbox.Unwell):
+        client((200, found)).withdraw("a")
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        {"answers": None},
+        {"answers": [{"id": "a", "option": "send"}]},
+        {"answers": [{"id": "a", "option": 1, "at": "2026-12-04T14:02:11Z"}]},
+        {"answers": ["a"]},
+        {},
+    ],
+)
+def test_answers_that_are_not_answers_are_not_acted_on(found):
+    with pytest.raises(inbox.Unwell):
+        client((200, found)).answers()
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        {"items": [["a", "open"]]},
+        {"items": [{"id": "a"}]},
+        {"items": [{"id": 1, "state": "open"}]},
+        {"items": [{"id": "a", "state": "maybe"}]},
+        {"items": "a"},
+        {},
+    ],
+)
+def test_items_that_are_not_items_are_not_believed(found):
+    with pytest.raises(inbox.Unwell):
+        client((200, found)).items()
+
+
+def test_a_refusal_with_no_reason_is_still_a_refusal():
+    made = client((400, b"not json"))
+    with pytest.raises(inbox.Refused) as no:
+        made.put("a", {"title": "t"})
+    assert "no reason given" in str(no.value)
+
+
+@pytest.mark.parametrize("token", ["", "two words", "tok\nen", "tök", None])
+def test_a_token_that_could_not_be_sent_is_said_at_once(token):
+    with pytest.raises(ValueError):
+        inbox.Inbox("https://inbox.example:6170", token)
+
+
+def test_a_token_read_from_a_file_keeps_no_line_end():
+    made = inbox.Inbox("https://inbox.example:6170", "tok-3f9a\n")
+    made.open = Wire((200, {"items": []}))
+    made.items()
+    assert made.open.headers["Authorization"] == "Bearer tok-3f9a"
+
+
+def test_the_inbox_is_asked_over_https_alone_and_a_token_follows_no_redirect():
+    with pytest.raises(ValueError):
+        inbox.Inbox("http://inbox.example:6170", "tok-3f9a")
+    made = inbox.Inbox("https://inbox.example:6170", "tok-3f9a")
+    handlers = [type(h).__name__ for h in made.open.__self__.handlers]
+    assert "_Stay" in handlers and "HTTPRedirectHandler" not in handlers
+    assert inbox._Stay().redirect_request(None, None, 302, "Found", {}, "https://x/") is None

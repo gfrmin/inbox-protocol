@@ -1,0 +1,36 @@
+name: tests
+
+# The one check. The client is tested as installed (not from src/), with the oldest Python it
+# claims and the newest, and the wheel is checked to carry the one module and nothing else.
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false # there is no lockfile to key a cache on
+      - name: Lint (ruff)
+        run: |
+          uvx ruff@0.17.5 check .
+          uvx ruff@0.17.5 format --check .
+      - name: Tests, Python 3.12 and 3.14, the client installed
+        run: |
+          uv run --isolated --no-editable --python 3.12 --with pytest pytest tests -q
+          uv run --isolated --no-editable --python 3.14 --with pytest pytest tests -q
+      - name: The wheel holds the one module
+        run: |
+          uv build --wheel --out-dir dist
+          python3 -c 'import sys, zipfile; names = [n for n in zipfile.ZipFile(sys.argv[1]).namelist() if ".dist-info/" not in n]; print(names); assert names == ["inbox_protocol.py"], names' dist/*.whl

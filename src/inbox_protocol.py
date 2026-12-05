@@ -1,0 +1,248 @@
+"""An agent's side of the inbox: PROTOCOL.md, version 1. Standard library only; it keeps nothing.
+
+    inbox = Inbox("https://<inbox>", token)
+    for answer in inbox.answers(wait=50):        # first: what the owner chose
+        ...                                      # decide, record, act
+        inbox.took(answer["id"], "sent 14:02")
+    wanted = {ident("find", item): item for item in needs_you(world, record, now)}
+    put, gone = sync(wanted, inbox.items())
+    for name in put:
+        inbox.put(name, wanted[name])
+    for name in gone:
+        inbox.withdraw(name)
+
+`Unwell` is try again later. `Refused` is never, and says why. `ValueError` is an item the
+inbox would refuse, said before anything is sent.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Iterable, Mapping
+from datetime import datetime
+
+VERSION = "1.0.0"
+LIMITS = {
+    "id": 120,
+    "title": 120,
+    "body": 1500,
+    "link": 300,
+    "options": 4,
+    "option_id": 24,
+    "option_label": 24,
+    "hold_max": 3600,
+    "hold_outward_min": 60,
+    "expires_days": 30,
+    "result": 200,
+    "wait_max": 55,
+    "request_bytes": 65536,
+}
+ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,120}")
+OPTION_RE = re.compile(r"[a-z0-9-]{1,24}")
+TOKEN_RE = re.compile(r"[!-~]+")
+STATES = frozenset({"open", "answered", "taken", "seen", "withdrawn", "expired"})
+EXPIRES = "%Y-%m-%dT%H:%M:%SZ"
+EXPIRES_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+DEFAULTS = {"body": "", "link": None, "options": [], "urgent": False, "expires": None, "hold": 0}
+AGAIN = frozenset({408, 425, 429})  # and 5xx: the inbox, and not what was asked of it
+
+
+class Unwell(Exception):
+    """The inbox did not answer, or not now: the same call again later is right."""
+
+
+class Refused(Exception):
+    """The inbox will not do this, now or later. `state` is the item's, when it said one."""
+
+    def __init__(self, status: int, why: str, state: str | None = None) -> None:
+        super().__init__(f"status {status}: {why}")
+        self.status, self.state = status, state
+
+
+def plain(text: str, limit: int, lines: bool = False) -> str:
+    """Text an item may carry: nothing unprintable, one line unless `lines`, and cut to fit
+    with its end marked."""
+    kept = "".join(c if c.isprintable() or (lines and c == "\n") else " " for c in text)
+    kept = "\n".join(" ".join(row.split()) for row in kept.split("\n")).strip()
+    return kept if len(kept) <= limit else kept[: limit - 1].rstrip() + "…"
+
+
+def _text(value: object, what: str, limit: int, lines: bool = False, least: int = 1) -> str:
+    fits = isinstance(value, str) and least <= len(value) <= limit
+    if not fits or any(not (c.isprintable() or (lines and c == "\n")) for c in value):
+        raise ValueError(f"{what}: {least} to {limit} printable characters")
+    return value
+
+
+def _option(value: object) -> dict:
+    if not isinstance(value, Mapping) or set(value) != {"id", "label"}:
+        raise ValueError("an option is an id and a label")
+    if not isinstance(value["id"], str) or not OPTION_RE.fullmatch(value["id"]):
+        raise ValueError("an option's id is 1 to 24 of a-z, 0-9 and -")
+    return {"id": value["id"], "label": _text(value["label"], "label", LIMITS["option_label"])}
+
+
+def checked(item: Mapping) -> dict:
+    """The item as it is sent: checked against every limit, without what is only a default.
+    ValueError names the first thing the inbox would refuse."""
+    if not isinstance(item, Mapping) or set(item) - {"title", *DEFAULTS}:
+        raise ValueError(f"an item is a title and any of {sorted(DEFAULTS)}")
+    full = DEFAULTS | dict(item)
+    options = full["options"]
+    if not isinstance(options, list) or len(options) > LIMITS["options"]:
+        raise ValueError(f"options: a list of at most {LIMITS['options']}")
+    link, expires, hold = full["link"], full["expires"], full["hold"]
+    if link is not None and not _text(link, "link", LIMITS["link"]).startswith("https://"):
+        raise ValueError("link: https:// only")
+    if link is not None and " " in link:
+        raise ValueError("link: no spaces")
+    if type(full["urgent"]) is not bool:
+        raise ValueError("urgent: true or false")
+    if type(hold) is not int or not 0 <= hold <= LIMITS["hold_max"]:
+        raise ValueError(f"hold: 0 to {LIMITS['hold_max']} seconds")
+    if expires is not None:
+        try:
+            if not (isinstance(expires, str) and EXPIRES_RE.fullmatch(expires)):
+                raise ValueError
+            datetime.strptime(expires, EXPIRES)
+        except ValueError:
+            raise ValueError("expires: RFC 3339 in UTC, to the second") from None
+    found = {
+        "title": _text(full.get("title"), "title", LIMITS["title"]),
+        "body": _text(full["body"], "body", LIMITS["body"], lines=True, least=0),
+        "link": link,
+        "options": [_option(o) for o in options],
+        "urgent": full["urgent"],
+        "expires": expires,
+        "hold": hold,
+    }
+    if len({o["id"] for o in found["options"]}) != len(found["options"]):
+        raise ValueError("options: each id once")
+    return {k: v for k, v in found.items() if k == "title" or v != DEFAULTS[k]}
+
+
+def canonical(item: Mapping) -> str:
+    """One spelling of an item's content: equal for equal content, whatever the order of its
+    fields and whether its defaults are written out."""
+    return json.dumps(checked(item), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def ident(prefix: str, item: Mapping) -> str:
+    """An id made from the content: other content, other id. The prefix says what kind of
+    thing it is, for whoever reads a log."""
+    name = f"{prefix}.{hashlib.sha256(canonical(item).encode()).hexdigest()[:16]}"
+    if not ID_RE.fullmatch(name):
+        raise ValueError("an id is 1 to 120 of A-Z a-z 0-9 . _ : -")
+    return name
+
+
+def sync(wanted: Iterable[str], showing: Iterable[str]) -> tuple[list[str], list[str]]:
+    """What to put and what to withdraw, so that what shows is what is wanted. A wanted id
+    that is closed is put again each run, and nothing comes of it: its state is the answer."""
+    wanted, showing = list(wanted), list(showing)
+    have, want = set(showing), set(wanted)
+    return [n for n in wanted if n not in have], [n for n in showing if n not in want]
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args):
+        return None  # a token goes nowhere else
+
+
+def _state(found: Mapping) -> str:
+    state = found.get("state")
+    if state not in STATES:
+        raise Unwell("the answer names no state")
+    return state
+
+
+class Inbox:
+    def __init__(self, url: str, token: str, timeout: float = 20.0) -> None:
+        """`token` may end in a line end, as a token read from a file does."""
+        if not url.startswith("https://"):
+            raise ValueError("the inbox is asked over HTTPS alone")
+        if not isinstance(token, str) or not TOKEN_RE.fullmatch(token.strip()):
+            raise ValueError("a token is printable ASCII with no spaces")
+        self.url, self.token, self.timeout = url.rstrip("/") + "/v1", token.strip(), timeout
+        self.open = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({})).open
+
+    def _call(self, method: str, *path: str, body: dict | None = None, wait: int = 0) -> dict:
+        query = f"?wait={wait}" if wait else ""
+        url = "/".join([self.url, *(urllib.parse.quote(p, safe="") for p in path)]) + query
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+        request = urllib.request.Request(url, data, headers, method=method)
+        try:
+            with self.open(request, timeout=self.timeout + wait) as answer:
+                found = json.loads(answer.read(4_000_000))
+        except urllib.error.HTTPError as no:
+            try:
+                said = json.loads(no.read(10_000))
+                why, state = str(said.get("error")), said.get("state")
+            except (OSError, ValueError, AttributeError):
+                why, state = "no reason given", None
+            if no.code in AGAIN or no.code >= 500:
+                raise Unwell(f"status {no.code}: {why}") from None
+            raise Refused(no.code, why, state if isinstance(state, str) else None) from None
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise Unwell(type(error).__name__) from None
+        if not isinstance(found, dict):
+            raise Unwell("the answer is not an object")
+        return found
+
+    def put(self, name: str, item: Mapping) -> str:
+        """This needs the owner. The item's state: `open` when it is new, and whatever it has
+        come to when it is not. Refused 409: other content was put under this id before."""
+        if not isinstance(name, str) or not ID_RE.fullmatch(name):
+            raise ValueError("an id is 1 to 120 of A-Z a-z 0-9 . _ : -")
+        return _state(self._call("PUT", "items", name, body=checked(item)))
+
+    def items(self) -> dict[str, str]:
+        """This agent's items that are not closed: {id: "open" or "answered"}, oldest first."""
+        found = self._call("GET", "items").get("items")
+        whole = isinstance(found, list) and all(
+            isinstance(i, dict) and isinstance(i.get("id"), str) and i.get("state") in STATES
+            for i in found
+        )
+        if not whole:
+            raise Unwell("the items are not a list of items")
+        return {i["id"]: i["state"] for i in found}
+
+    def withdraw(self, name: str) -> str | None:
+        """It no longer needs the owner. The item's state after, or None: the inbox never had
+        it."""
+        try:
+            return _state(self._call("DELETE", "items", name))
+        except Refused as no:
+            if no.status == 404:
+                return None
+            raise
+
+    def answers(self, wait: int = 0) -> list[dict]:
+        """What the owner chose and this agent has not taken, oldest first: {id, option, at}. Each
+        comes again until it is taken, so act by its id: acted on already, it is only taken."""
+        held = min(max(wait, 0), LIMITS["wait_max"])
+        found = self._call("GET", "answers", wait=held).get("answers")
+        whole = isinstance(found, list) and all(
+            isinstance(a, dict) and all(isinstance(a.get(k), str) for k in ("id", "option", "at"))
+            for a in found
+        )
+        if not whole:
+            raise Unwell("the answers are not a list of answers")
+        return found
+
+    def took(self, name: str, result: str | None = None) -> None:
+        """Taken, with one line of what was done with it. One the inbox no longer holds as
+        answered (withdrawn since, or never had) is let go."""
+        said = plain(result, LIMITS["result"]) if result else ""
+        try:
+            self._call("POST", "answers", name, body={"result": said} if said else {})
+        except Refused as no:
+            if no.status not in (404, 409):
+                raise
