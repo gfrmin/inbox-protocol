@@ -50,7 +50,8 @@ OPTION_RE = re.compile(r"[a-z0-9-]{1,24}")
 TOKEN_RE = re.compile(r"[!-~]+")
 STATES = frozenset({"open", "answered", "taken", "seen", "withdrawn", "expired"})
 REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})  # Unicode general categories
-ALLOWED = frozenset({"\u200c", "\u200d", "\u200e", "\u200f", "\u061c"})  # joiners, marks
+ALLOWED = frozenset({"\u200c", "\u200d"})  # the joiners
+UNSEEN = frozenset({"Zs", "Mn", "Mc", "Me"})  # alone, these show nothing
 IN_BODY = frozenset({"\n", "\r", "\t"})
 EXPIRES = "%Y-%m-%dT%H:%M:%SZ"
 EXPIRES_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
@@ -78,13 +79,21 @@ def fits(c: str, lines: bool = False) -> bool:
     return unicodedata.category(c) not in REFUSED
 
 
+def visible(text: str) -> bool:
+    """Whether the text shows anything: some character that is not a space, a joiner or a
+    combining mark. A title and an option's label must."""
+    return any(c not in ALLOWED and unicodedata.category(c) not in UNSEEN for c in text)
+
+
 def plain(text: str, limit: int, lines: bool = False) -> str:
     """Text an item may carry, from any text: what does not fit becomes a space, runs of space
     become one, line ends stay only if `lines`, and it is cut to `limit` with its end marked.
-    Pass text that comes from outside the agent through it, so an item is never refused."""
+    Text that would show nothing comes back as "": a title or label needs a fallback, as in
+    `plain(subject, 120) or "(no subject)"`. Pass words from outside the agent through it."""
     kept = "".join(c if fits(c, lines) else " " for c in text)
     kept = "\n".join(" ".join(row.split()) for row in kept.split("\n")).strip()
-    return kept if len(kept) <= limit else kept[: limit - 1].rstrip() + "…"
+    cut = kept if len(kept) <= limit else kept[: limit - 1].rstrip() + "…"
+    return cut if visible(cut) else ""
 
 
 def _text(value: object, what: str, limit: int, lines: bool = False, least: int = 1) -> str:
@@ -99,7 +108,10 @@ def _option(value: object) -> dict:
         raise ValueError("an option is an id and a label")
     if not isinstance(value["id"], str) or not OPTION_RE.fullmatch(value["id"]):
         raise ValueError("an option's id is 1 to 24 of a-z, 0-9 and -")
-    return {"id": value["id"], "label": _text(value["label"], "label", LIMITS["option_label"])}
+    label = _text(value["label"], "label", LIMITS["option_label"])
+    if not visible(label):
+        raise ValueError("label: something that shows")
+    return {"id": value["id"], "label": label}
 
 
 def checked(item: Mapping) -> dict:
@@ -128,8 +140,8 @@ def checked(item: Mapping) -> dict:
         except ValueError:
             raise ValueError("expires: RFC 3339 in UTC, to the second") from None
     title = _text(full.get("title"), "title", LIMITS["title"])
-    if all(unicodedata.category(c) == "Zs" for c in title):
-        raise ValueError("title: not blank")
+    if not visible(title):
+        raise ValueError("title: something that shows")
     found = {
         "title": title,
         "body": _text(full["body"], "body", LIMITS["body"], lines=True, least=0),

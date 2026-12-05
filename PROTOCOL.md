@@ -42,13 +42,20 @@ Text is Unicode. A length counts code points, not bytes and not UTF-16 units. No
 of general category Cc (control), Cf (format), Cs (surrogate), Co (private use), Zl or Zp (line
 and paragraph separators), except:
 
-- anywhere: the joiners U+200C and U+200D, and the direction marks U+200E, U+200F and U+061C;
+- anywhere: the joiners U+200C and U+200D;
 - in `body`: the line end U+000A, the carriage return U+000D and the tab U+0009.
 
-Every space separator (Zs) is allowed, but a `title` may not be all spaces. An unassigned code
-point is allowed, so that an agent and an inbox on different Unicode versions agree. Direction
-overrides, embeddings and isolates (Cf) are refused. `plain()` in the client makes any text fit:
-an agent passes text from outside itself through it, so that an item is never refused.
+So direction marks, overrides, embeddings and isolates are refused: each can reorder what the
+owner reads ("300 → 3000" shown as "3000 → 300") with nothing to show it. Every space separator
+(Zs) is allowed. An unassigned code point is allowed, so that an agent and an inbox on different
+Unicode versions agree.
+
+A `title` and an option's `label` must show something: at least one character that is not a
+space separator, a joiner or a combining mark (Zs, Mn, Mc, Me).
+
+`plain()` in the client turns any text into text that fits, or into "" when nothing in it would
+show; a title or label then needs the agent's own fallback, as in
+`plain(subject, 120) or "(no subject)"`. An agent passes words from outside itself through it.
 
 A field not in this table is refused, so an agent never believes that something the inbox does
 not know was honoured.

@@ -100,6 +100,9 @@ def test_an_item_is_sent_without_what_is_only_a_default():
         {"title": "t\tu"},
         {"title": "   "},
         {"title": "\u3000\u00a0"},
+        {"title": "\u200c\u200d"},
+        {"title": "\u0301"},
+        {"title": "t", "options": [{"id": "a", "label": "\u200d "}]},
         {"title": "t", "link": "http://box.example/"},
         {"title": "t", "link": "https://box.example/a b"},
         {"title": "t", "link": "https://" + "x" * 300},
@@ -167,7 +170,6 @@ def test_plain_makes_text_an_item_may_carry():
         "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",  # Persian, with a ZWNJ
         "😀" * 120,
         "שלום, world",
-        "\u05e9\u05dc\u05d5\u05dd\u200f",  # Hebrew ending in a right-to-left mark
         "10\u00a0kg at 2:02\u202fPM",
         "\u3000a",
     ],
@@ -188,6 +190,9 @@ def test_a_body_keeps_its_line_ends_and_tabs(body):
     [
         "a\u202eb",
         "a\u2066b\u2069",
+        "Limit \u200f300 \u2192 3000",
+        "\u05e9\u05dc\u05d5\u05dd\u200f",  # Hebrew ending in a right-to-left mark
+        "a\u061cb",
         "a\u200bb",
         "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f",
         "a\u2028b",
@@ -201,6 +206,13 @@ def test_text_that_does_not_fit_is_refused_and_plain_makes_it_fit(text):
     with pytest.raises(ValueError):
         inbox.checked({"title": text})
     assert inbox.checked({"title": inbox.plain(text, inbox.LIMITS["title"])})
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\u200b", "\u200f", "\u200c\u0301", "\x00\t"])
+def test_plain_gives_nothing_for_text_that_would_show_nothing(text):
+    assert inbox.plain(text, 120) == ""
+    title = inbox.plain(text, 120) or "(no subject)"
+    assert inbox.checked({"title": title}) == {"title": "(no subject)"}
 
 
 def test_plain_keeps_joiners_and_line_ends_where_they_fit():
