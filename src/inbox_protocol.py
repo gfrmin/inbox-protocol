@@ -21,11 +21,12 @@ import hashlib
 import http.client
 import json
 import re
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 VERSION = "1.0.0"
 LIMITS = {
@@ -39,14 +40,17 @@ LIMITS = {
     "hold_max": 3600,
     "hold_outward_min": 60,
     "expires_days": 30,
+    "expires_slack": 3600,
     "result": 200,
     "wait_max": 55,
     "request_bytes": 65536,
 }
-ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,120}")
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
 OPTION_RE = re.compile(r"[a-z0-9-]{1,24}")
 TOKEN_RE = re.compile(r"[!-~]+")
 STATES = frozenset({"open", "answered", "taken", "seen", "withdrawn", "expired"})
+REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp", "Zs"})  # Unicode general categories
+JOINERS = frozenset({"\u200c", "\u200d"})
 EXPIRES = "%Y-%m-%dT%H:%M:%SZ"
 EXPIRES_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 DEFAULTS = {"body": "", "link": None, "options": [], "urgent": False, "expires": None, "hold": 0}
@@ -65,18 +69,26 @@ class Refused(Exception):
         self.status, self.state = status, state
 
 
+def fits(c: str, lines: bool = False) -> bool:
+    """A character an item's text may hold (PROTOCOL.md, "An item"). An unassigned code point
+    fits, so that an agent and an inbox on different Unicode versions agree."""
+    if c == " " or c in JOINERS or (lines and c == "\n"):
+        return True
+    return unicodedata.category(c) not in REFUSED
+
+
 def plain(text: str, limit: int, lines: bool = False) -> str:
-    """Text an item may carry: nothing unprintable, one line unless `lines`, and cut to fit
+    """Text an item may carry: every character fits, one line unless `lines`, and cut to fit
     with its end marked."""
-    kept = "".join(c if c.isprintable() or (lines and c == "\n") else " " for c in text)
+    kept = "".join(c if fits(c, lines) else " " for c in text)
     kept = "\n".join(" ".join(row.split()) for row in kept.split("\n")).strip()
     return kept if len(kept) <= limit else kept[: limit - 1].rstrip() + "…"
 
 
 def _text(value: object, what: str, limit: int, lines: bool = False, least: int = 1) -> str:
-    fits = isinstance(value, str) and least <= len(value) <= limit
-    if not fits or any(not (c.isprintable() or (lines and c == "\n")) for c in value):
-        raise ValueError(f"{what}: {least} to {limit} printable characters")
+    whole = isinstance(value, str) and least <= len(value) <= limit
+    if not whole or any(not fits(c, lines) for c in value):
+        raise ValueError(f"{what}: {least} to {limit} characters, each one that fits")
     return value
 
 
@@ -138,7 +150,7 @@ def ident(prefix: str, item: Mapping) -> str:
     thing it is, for whoever reads a log."""
     name = f"{prefix}.{hashlib.sha256(canonical(item).encode()).hexdigest()[:16]}"
     if not ID_RE.fullmatch(name):
-        raise ValueError("an id is 1 to 120 of A-Z a-z 0-9 . _ : -")
+        raise ValueError("an id is 1 to 120 of A-Z a-z 0-9 . _ : -, the first a letter or digit")
     return name
 
 
@@ -157,7 +169,7 @@ class _Stay(urllib.request.HTTPRedirectHandler):
 
 def _state(found: Mapping) -> str:
     state = found.get("state")
-    if state not in STATES:
+    if not isinstance(state, str) or state not in STATES:
         raise Unwell("the answer names no state")
     return state
 
@@ -185,12 +197,12 @@ class Inbox:
             try:
                 said = json.loads(no.read(10_000))
                 why, state = str(said.get("error")), said.get("state")
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError, RecursionError, http.client.HTTPException):
                 why, state = "no reason given", None
             if no.code in AGAIN or no.code >= 500:
                 raise Unwell(f"status {no.code}: {why}") from None
             raise Refused(no.code, why, state if isinstance(state, str) else None) from None
-        except (OSError, ValueError, http.client.HTTPException) as error:
+        except (OSError, ValueError, RecursionError, http.client.HTTPException) as error:
             raise Unwell(type(error).__name__) from None
         if not isinstance(found, dict):
             raise Unwell("the answer is not an object")
@@ -200,14 +212,24 @@ class Inbox:
         """This needs the owner. The item's state: `open` when it is new, and whatever it has
         come to when it is not. Refused 409: other content was put under this id before."""
         if not isinstance(name, str) or not ID_RE.fullmatch(name):
-            raise ValueError("an id is 1 to 120 of A-Z a-z 0-9 . _ : -")
-        return _state(self._call("PUT", "items", name, body=checked(item)))
+            raise ValueError(
+                "an id is 1 to 120 of A-Z a-z 0-9 . _ : -, the first a letter or digit"
+            )
+        sent = checked(item)
+        if "expires" in sent:
+            when = datetime.strptime(sent["expires"], EXPIRES).replace(tzinfo=UTC)
+            if when > datetime.now(UTC) + timedelta(days=LIMITS["expires_days"]):
+                raise ValueError(f"expires: at most {LIMITS['expires_days']} days ahead")
+        return _state(self._call("PUT", "items", name, body=sent))
 
     def items(self) -> dict[str, str]:
         """This agent's items that are not closed: {id: "open" or "answered"}, oldest first."""
         found = self._call("GET", "items").get("items")
         whole = isinstance(found, list) and all(
-            isinstance(i, dict) and isinstance(i.get("id"), str) and i.get("state") in STATES
+            isinstance(i, dict)
+            and isinstance(i.get("id"), str)
+            and isinstance(i.get("state"), str)
+            and i["state"] in STATES
             for i in found
         )
         if not whole:

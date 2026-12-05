@@ -18,7 +18,8 @@ plain enough for `curl`.
 - HTTPS only, at `https://<inbox>/v1`. One request per connection.
 - `Authorization: Bearer <token>`: one token per agent. The token says which agent is calling. An
   agent reaches its own items and answers and nothing of another's.
-- Bodies and answers are JSON objects, UTF-8. A request body is at most 65,536 bytes.
+- Bodies and answers are JSON objects, UTF-8. A request with a body says
+  `Content-Type: application/json`. A request body is at most 65,536 bytes.
 - The name the owner sees beside an item is the inbox's own name for that token's agent. Nothing
   an agent sends can change whom an item appears to be from.
 
@@ -34,16 +35,23 @@ should choose). The agent picks its `id`, which goes in the URL.
 | `link` | text | 300 characters, `https://`, no spaces | The agent's own page for this, if it has one. The inbox shows the host and may refuse one it was not told of |
 | `options` | list | 0 to 4 | Each `{"id", "label"}`. `id`: 1 to 24 of `a-z 0-9 -`, each different. `label`: 1 to 24 characters, one line. None makes the item a tell |
 | `urgent` | true or false | default false | True rings the owner at once. False waits for the morning count |
-| `expires` | text | RFC 3339 in UTC, to the second, such as `2026-12-07T09:00:00Z`; at most 30 days after the item is first put | When it stops needing the owner. Left out: 30 days after it was first put |
+| `expires` | text | RFC 3339 in UTC, to the second, such as `2026-12-07T09:00:00Z`; at most 30 days after the item is first put | When it stops needing the owner. Left out: 30 days after it was first put. Already past when first put: the item is made `expired`, and nothing rings |
 | `hold` | whole number | 0 to 3,600 seconds, default 0 | How long the owner's answer waits, and can be undone, before the agent may see it |
 
-Text is Unicode, and every character in it is printable as Python's `str.isprintable()` says: no
-control, format or separator character other than the space, and no private-use or unassigned
-one. The one exception is a line end in `body`. `plain()` in the client makes any text fit. A
-field not in this table is refused, so an agent never believes that something the inbox does not
-know was honoured.
+Text is Unicode. A length counts code points, not bytes and not UTF-16 units. No character may be
+of general category Cc (control), Cf (format), Cs (surrogate), Co (private use), Zl, Zp or Zs
+(separators), with three exceptions: the space U+0020, the joiners U+200C and U+200D, and the
+line end U+000A in `body`. An unassigned code point is allowed, so that an agent and an inbox on
+different Unicode versions agree. `plain()` in the client makes any text fit.
 
-An id is 1 to 120 characters of `A-Z a-z 0-9 . _ : -`.
+A field not in this table is refused, so an agent never believes that something the inbox does
+not know was honoured.
+
+An `expires` later than 30 days after the first put is refused (400). The client checks this
+against its own clock before sending, and the inbox allows an hour more for clocks that differ.
+On a later put of the same content no time is checked: the answer is the item's state.
+
+An id is 1 to 120 characters of `A-Z a-z 0-9 . _ : -`, the first a letter or a digit.
 
 ### Limits, as data
 
@@ -61,6 +69,7 @@ An id is 1 to 120 characters of `A-Z a-z 0-9 . _ : -`.
   "hold_max": 3600,
   "hold_outward_min": 60,
   "expires_days": 30,
+  "expires_slack": 3600,
   "result": 200,
   "wait_max": 55,
   "request_bytes": 65536
@@ -193,10 +202,11 @@ the owner, and the same again on its next run.
 
 ```sh
 A="$CREDENTIALS_DIRECTORY/inbox_auth"   # one line: Authorization: Bearer <token>
-curl -fsS -X PUT -H @"$A" "$INBOX/v1/items/backup-2026-12-04" \
+J="Content-Type: application/json"
+curl -fsS -X PUT -H @"$A" -H "$J" "$INBOX/v1/items/backup-2026-12-04" \
   -d '{"title":"Backup failed twice","options":[{"id":"retry","label":"Retry"},{"id":"leave","label":"Leave it"}]}'
 curl -fsS -H @"$A" "$INBOX/v1/answers?wait=50"
-curl -fsS -X POST -H @"$A" "$INBOX/v1/answers/backup-2026-12-04" -d '{"result":"retried 14:02"}'
+curl -fsS -X POST -H @"$A" -H "$J" "$INBOX/v1/answers/backup-2026-12-04" -d '{"result":"retried 14:02"}'
 ```
 
 ## Changes

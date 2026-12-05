@@ -65,7 +65,8 @@ def test_the_limits_are_the_protocols():
     (block,) = re.findall(r"### Limits, as data\n.*?```json\n(.*?)```", text, re.S)
     assert json.loads(block) == inbox.LIMITS
     assert f"1 to {inbox.LIMITS['id']} characters of `A-Z a-z 0-9 . _ : -`" in text
-    assert inbox.ID_RE.pattern == r"[A-Za-z0-9._:-]{1,120}"
+    assert "the first a letter or a digit" in text
+    assert inbox.ID_RE.pattern == r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}"
     assert "# The inbox protocol, version 1\n" in text and inbox.VERSION.startswith("1.")
 
 
@@ -154,6 +155,46 @@ def test_plain_makes_text_an_item_may_carry():
         assert inbox.checked({"title": "t", key: inbox.plain(text, limit, lines)})
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u0378 unassigned",
+        "\U0001fae9 new in Unicode 16",
+        "👨\u200d👩\u200d👧 joined",
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",  # Persian, with a ZWNJ
+        "😀" * 120,
+        "שלום, world",
+    ],
+)
+def test_text_that_fits_whatever_the_unicode_version(text):
+    assert inbox.checked({"title": text}) == {"title": text}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a\u202eb",
+        "a\u200bb",
+        "a\u00a0b",
+        "a\u2028b",
+        "a\ue000b",
+        "a\x7fb",
+        "a\rb",
+        "😀" * 121,
+    ],
+)
+def test_text_that_does_not_fit_is_refused_and_plain_makes_it_fit(text):
+    with pytest.raises(ValueError):
+        inbox.checked({"title": text})
+    assert inbox.checked({"title": inbox.plain(text, inbox.LIMITS["title"])})
+
+
+def test_plain_keeps_joiners_and_line_ends_where_they_fit():
+    assert inbox.plain("a\u202eb\u00a0c", 120) == "a b c"
+    assert inbox.plain("👨\u200d👩", 120) == "👨\u200d👩"
+    assert inbox.plain("one\r\ntwo", 1500, lines=True) == "one\ntwo"
+
+
 # --- ids ----------------------------------------------------------------------------------------
 
 
@@ -183,9 +224,11 @@ def test_an_id_that_is_no_id_is_not_made_or_sent():
     with pytest.raises(ValueError):
         inbox.ident("a b", ASK)
     with pytest.raises(ValueError):
+        inbox.ident("-a", ASK)
+    with pytest.raises(ValueError):
         inbox.ident("x" * 104, ASK)
     made = client()
-    for name in ("", "a b", "a/b", "ב", "x" * 121):
+    for name in ("", ".", "..", "-a", ":a", "a b", "a/b", "ב", "x" * 121):
         with pytest.raises(ValueError):
             made.put(name, {"title": "t"})
     assert made.open.asked == []
@@ -202,6 +245,22 @@ def test_sync_puts_what_is_wanted_and_withdraws_what_is_not():
 # --- the calls ----------------------------------------------------------------------------------
 
 
+def test_an_expiry_too_far_ahead_is_said_before_the_wire_and_one_past_is_sent():
+    from datetime import UTC, datetime, timedelta
+
+    def at(days):
+        return (datetime.now(UTC) + timedelta(days=days)).strftime(inbox.EXPIRES)
+
+    far = {"title": "t", "expires": at(31)}
+    assert inbox.ident("a", far)  # the id stays a function of the content alone
+    made = client((200, {"state": "open"}), (200, {"state": "expired"}))
+    with pytest.raises(ValueError):
+        made.put("a", far)
+    assert made.open.asked == []
+    assert made.put("b", {"title": "t", "expires": at(29)}) == "open"
+    assert made.put("c", {"title": "t", "expires": "2001-01-01T00:00:00Z"}) == "expired"
+
+
 def test_put_sends_the_item_and_answers_its_state():
     made = client((200, {"state": "open"}), (200, {"state": "taken"}))
     assert made.put("draft.12:a_b-c", ASK) == "open"
@@ -209,6 +268,7 @@ def test_put_sends_the_item_and_answers_its_state():
     assert (method, url) == ("PUT", "https://inbox.example:6170/v1/items/draft.12%3Aa_b-c")
     assert body == ASK and timeout == 20.0
     assert made.open.headers["Authorization"] == "Bearer tok-3f9a"
+    assert made.open.headers["Content-type"] == "application/json"
     assert made.put("draft.12:a_b-c", {"title": "t", "hold": 0}) == "taken"
     assert made.open.asked[1][2] == {"title": "t"}
 
@@ -297,6 +357,7 @@ def test_what_was_asked_wrongly_is_never(status):
         http.client.IncompleteRead(b"{"),
         http.client.BadStatusLine("HTTP/9"),
         b"<html>",
+        b"[" * 100_000,
         b"[]",
         b'"open"',
     ],
@@ -307,7 +368,10 @@ def test_no_answer_or_one_that_is_no_object_is_try_again_later(said):
         made.items()
 
 
-@pytest.mark.parametrize("found", [{}, {"state": None}, {"state": "Open"}, {"state": "gone"}])
+@pytest.mark.parametrize(
+    "found",
+    [{}, {"state": None}, {"state": "Open"}, {"state": "gone"}, {"state": []}, {"state": {}}],
+)
 def test_a_put_or_withdrawal_answered_with_no_state_is_try_again_later(found):
     with pytest.raises(inbox.Unwell):
         client((200, found)).put("a", {"title": "t"})
@@ -337,6 +401,8 @@ def test_answers_that_are_not_answers_are_not_acted_on(found):
         {"items": [{"id": "a"}]},
         {"items": [{"id": 1, "state": "open"}]},
         {"items": [{"id": "a", "state": "maybe"}]},
+        {"items": [{"id": "a", "state": {}}]},
+        {"items": [{"id": "a", "state": ["open"]}]},
         {"items": "a"},
         {},
     ],
@@ -346,8 +412,9 @@ def test_items_that_are_not_items_are_not_believed(found):
         client((200, found)).items()
 
 
-def test_a_refusal_with_no_reason_is_still_a_refusal():
-    made = client((400, b"not json"))
+@pytest.mark.parametrize("said", [b"not json", b"[" * 100_000, b'["error"]'])
+def test_a_refusal_with_no_reason_is_still_a_refusal(said):
+    made = client((400, said))
     with pytest.raises(inbox.Refused) as no:
         made.put("a", {"title": "t"})
     assert "no reason given" in str(no.value)
