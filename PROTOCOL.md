@@ -39,10 +39,16 @@ should choose). The agent picks its `id`, which goes in the URL.
 | `hold` | whole number | 0 to 3,600 seconds, default 0 | How long the owner's answer waits, and can be undone, before the agent may see it |
 
 Text is Unicode. A length counts code points, not bytes and not UTF-16 units. No character may be
-of general category Cc (control), Cf (format), Cs (surrogate), Co (private use), Zl, Zp or Zs
-(separators), with three exceptions: the space U+0020, the joiners U+200C and U+200D, and the
-line end U+000A in `body`. An unassigned code point is allowed, so that an agent and an inbox on
-different Unicode versions agree. `plain()` in the client makes any text fit.
+of general category Cc (control), Cf (format), Cs (surrogate), Co (private use), Zl or Zp (line
+and paragraph separators), except:
+
+- anywhere: the joiners U+200C and U+200D, and the direction marks U+200E, U+200F and U+061C;
+- in `body`: the line end U+000A, the carriage return U+000D and the tab U+0009.
+
+Every space separator (Zs) is allowed, but a `title` may not be all spaces. An unassigned code
+point is allowed, so that an agent and an inbox on different Unicode versions agree. Direction
+overrides, embeddings and isolates (Cf) are refused. `plain()` in the client makes any text fit:
+an agent passes text from outside itself through it, so that an item is never refused.
 
 A field not in this table is refused, so an agent never believes that something the inbox does
 not know was honoured.
@@ -188,7 +194,10 @@ the owner, and the same again on its next run.
 
 ## What the inbox must do
 
-1. Show an item's text as text. Nothing an agent sends is ever markup, a script or a page.
+1. Show an item's text as text. Nothing an agent sends is ever markup, a script or a page. Each
+   text is shown in its own box, with its own direction (`dir="auto"`), clipped so that nothing
+   in it can show outside the box; the agent's name comes from the inbox's own record and is
+   shown outside every text the agent sent.
 2. Ring for an urgent item once, with the agent's name and the title only. Count what else waits
    once each morning. Clear a ring when its item is no longer open.
 3. Keep every item and answer it was given until the agent has taken or withdrawn it, across a

@@ -96,7 +96,10 @@ def test_an_item_is_sent_without_what_is_only_a_default():
         {"title": "a\x00b"},
         {"title": 7},
         {"title": "t", "body": "x" * 1501},
-        {"title": "t", "body": "a\tb"},
+        {"title": "t", "body": "a\vb"},
+        {"title": "t\tu"},
+        {"title": "   "},
+        {"title": "\u3000\u00a0"},
         {"title": "t", "link": "http://box.example/"},
         {"title": "t", "link": "https://box.example/a b"},
         {"title": "t", "link": "https://" + "x" * 300},
@@ -164,18 +167,29 @@ def test_plain_makes_text_an_item_may_carry():
         "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",  # Persian, with a ZWNJ
         "😀" * 120,
         "שלום, world",
+        "\u05e9\u05dc\u05d5\u05dd\u200f",  # Hebrew ending in a right-to-left mark
+        "10\u00a0kg at 2:02\u202fPM",
+        "\u3000a",
     ],
 )
 def test_text_that_fits_whatever_the_unicode_version(text):
     assert inbox.checked({"title": text}) == {"title": text}
 
 
+@pytest.mark.parametrize("body", ["a\r\nb", "a\tb", "one\n\ntwo\n"])
+def test_a_body_keeps_its_line_ends_and_tabs(body):
+    assert inbox.checked({"title": "t", "body": body}) == {"title": "t", "body": body}
+    with pytest.raises(ValueError):
+        inbox.checked({"title": body})
+
+
 @pytest.mark.parametrize(
     "text",
     [
         "a\u202eb",
+        "a\u2066b\u2069",
         "a\u200bb",
-        "a\u00a0b",
+        "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f",
         "a\u2028b",
         "a\ue000b",
         "a\x7fb",

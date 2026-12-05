@@ -49,8 +49,9 @@ ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
 OPTION_RE = re.compile(r"[a-z0-9-]{1,24}")
 TOKEN_RE = re.compile(r"[!-~]+")
 STATES = frozenset({"open", "answered", "taken", "seen", "withdrawn", "expired"})
-REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp", "Zs"})  # Unicode general categories
-JOINERS = frozenset({"\u200c", "\u200d"})
+REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})  # Unicode general categories
+ALLOWED = frozenset({"\u200c", "\u200d", "\u200e", "\u200f", "\u061c"})  # joiners, marks
+IN_BODY = frozenset({"\n", "\r", "\t"})
 EXPIRES = "%Y-%m-%dT%H:%M:%SZ"
 EXPIRES_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 DEFAULTS = {"body": "", "link": None, "options": [], "urgent": False, "expires": None, "hold": 0}
@@ -72,14 +73,15 @@ class Refused(Exception):
 def fits(c: str, lines: bool = False) -> bool:
     """A character an item's text may hold (PROTOCOL.md, "An item"). An unassigned code point
     fits, so that an agent and an inbox on different Unicode versions agree."""
-    if c == " " or c in JOINERS or (lines and c == "\n"):
+    if c in ALLOWED or (lines and c in IN_BODY):
         return True
     return unicodedata.category(c) not in REFUSED
 
 
 def plain(text: str, limit: int, lines: bool = False) -> str:
-    """Text an item may carry: every character fits, one line unless `lines`, and cut to fit
-    with its end marked."""
+    """Text an item may carry, from any text: what does not fit becomes a space, runs of space
+    become one, line ends stay only if `lines`, and it is cut to `limit` with its end marked.
+    Pass text that comes from outside the agent through it, so an item is never refused."""
     kept = "".join(c if fits(c, lines) else " " for c in text)
     kept = "\n".join(" ".join(row.split()) for row in kept.split("\n")).strip()
     return kept if len(kept) <= limit else kept[: limit - 1].rstrip() + "…"
@@ -125,8 +127,11 @@ def checked(item: Mapping) -> dict:
             datetime.strptime(expires, EXPIRES)
         except ValueError:
             raise ValueError("expires: RFC 3339 in UTC, to the second") from None
+    title = _text(full.get("title"), "title", LIMITS["title"])
+    if all(unicodedata.category(c) == "Zs" for c in title):
+        raise ValueError("title: not blank")
     found = {
-        "title": _text(full.get("title"), "title", LIMITS["title"]),
+        "title": title,
         "body": _text(full["body"], "body", LIMITS["body"], lines=True, least=0),
         "link": link,
         "options": [_option(o) for o in options],

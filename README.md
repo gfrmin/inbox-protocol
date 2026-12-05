@@ -42,6 +42,8 @@ for answer in inbox.answers(wait=50):  # first: what the owner chose
     ...  # check it against the record, record it, act
     inbox.took(answer["id"], "sent 14:02")
 wanted = {ident("draft", item): item for item in needs_you(world, record, now)}
+# needs_you builds each item's text with plain(text, LIMITS["title"]) and the like, so that
+# words from outside (a listing, a mail) never make an item the inbox would refuse
 put, gone = sync(wanted, inbox.items())
 for name in put:
     inbox.put(name, wanted[name])
