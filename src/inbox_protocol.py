@@ -32,7 +32,7 @@ VERSION = "1.1.0"
 LIMITS = {
     "id": 120,
     "title": 120,
-    "body": 1500,
+    "body": 3000,
     "link": 300,
     "options": 4,
     "option_id": 24,

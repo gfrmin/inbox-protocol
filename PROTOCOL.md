@@ -31,7 +31,7 @@ should choose). The agent picks its `id`, which goes in the URL.
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
 | `title` | text, required | 120 characters, one line | What it is. The only words a ring carries |
-| `body` | text | 1,500 characters | What the owner needs to decide. Shown as plain text, line ends kept |
+| `body` | text | 3,000 characters | What the owner needs to decide. Shown as plain text, line ends kept |
 | `link` | text | 300 characters, `https://`, no spaces | The agent's own page for this, if it has one. The inbox shows the host and may refuse one it was not told of |
 | `options` | list | 0 to 4 | Each `{"id", "label"}`. `id`: 1 to 24 of `a-z 0-9 -`, each different. `label`: 1 to 24 characters, one line. None makes the item a tell. One option may also carry `"text": {"prefill": "..."}`, a prefill of 0 to 3,000 characters with line ends kept: choosing that option gives the owner a box holding the prefill, and their words go with the answer |
 | `urgent` | true or false | default false | True rings the owner at once. False waits for the morning count |
@@ -78,7 +78,7 @@ An id is 1 to 120 characters of `A-Z a-z 0-9 . _ : -`, the first a letter or a d
 {
   "id": 120,
   "title": 120,
-  "body": 1500,
+  "body": 3000,
   "link": 300,
   "options": 4,
   "option_id": 24,

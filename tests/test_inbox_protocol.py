@@ -95,7 +95,7 @@ def test_an_item_is_sent_without_what_is_only_a_default():
         {"title": "two\nlines"},
         {"title": "a\x00b"},
         {"title": 7},
-        {"title": "t", "body": "x" * 1501},
+        {"title": "t", "body": "x" * 3001},
         {"title": "t", "body": "a\vb"},
         {"title": "t\tu"},
         {"title": "   "},
@@ -155,7 +155,7 @@ def test_what_the_inbox_would_refuse_is_said_before_the_wire(wrong):
 def test_the_edges_of_each_limit_are_allowed():
     most = {
         "title": "x" * 120,
-        "body": "ב" * 1500,
+        "body": "ב" * 3000,
         "link": "https://" + "x" * 292,
         "options": [{"id": "a" * 24, "label": "x" * 24}]
         + [{"id": f"o{n}", "label": "L"} for n in range(3)],
