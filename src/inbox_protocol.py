@@ -44,7 +44,7 @@ LIMITS = {
     "expires_slack": 3600,
     "result": 200,
     "wait_max": 55,
-    "request_bytes": 65536,
+    "request_bytes": 131072,
 }
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
 OPTION_RE = re.compile(r"[a-z0-9-]{1,24}")
@@ -55,6 +55,11 @@ STRICT = REFUSED | {"Cn"}  # the client refuses what its own Unicode version has
 ALLOWED = frozenset({"\u200c", "\u200d"})  # the joiners
 UNSEEN = frozenset({"Zs", "Mn", "Mc", "Me"})  # alone, these show nothing
 IN_BODY = frozenset({"\n", "\r", "\t"})
+# What the owner's words may not hold, by a rule that reads the same on every Unicode version:
+# these categories are fixed sets of code points, and the direction controls were all assigned
+# by Unicode 6.3. Whatever else an inbox lets through, on its own version, is taken.
+NEVER = frozenset({"Cc", "Cs", "Co", "Zl", "Zp"})
+DIRECTION = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 EXPIRES = "%Y-%m-%dT%H:%M:%SZ"
 EXPIRES_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 DEFAULTS = {"body": "", "link": None, "options": [], "urgent": False, "expires": None, "hold": 0}
@@ -124,14 +129,16 @@ def _option(value: object) -> dict:
 
 
 def _words(value: object) -> bool:
-    """Whether an answer's text is what an inbox may hand on: the owner's words, by the
-    inbox's own rule, so a code point this client's Unicode has not assigned is kept."""
+    """Whether an answer's text is what an inbox may hand on. The inbox checks the owner's words
+    by the rule for a body, on its own Unicode version; this checks only what reads the same on
+    every version (`NEVER`, `DIRECTION`), so an answer an inbox let through is never refused
+    here for a code point the two versions see differently."""
     return (
         isinstance(value, str)
-        and len(value) <= LIMITS["text"]
-        and visible("".join(c for c in value if c not in IN_BODY))
+        and 1 <= len(value) <= LIMITS["text"]
         and all(
-            c in ALLOWED or c in IN_BODY or unicodedata.category(c) not in REFUSED for c in value
+            c in IN_BODY or (c not in DIRECTION and unicodedata.category(c) not in NEVER)
+            for c in value
         )
     )
 

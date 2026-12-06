@@ -434,9 +434,13 @@ def test_a_put_or_withdrawal_answered_with_no_state_is_try_again_later(found):
         "\u0378 kept",
         "\u05e9\u05dc\u05d5\u05dd",
         "x" * 3000,
+        "\u0897",  # unassigned on Unicode 15 (3.12), a combining mark on 16 (3.14): shows on one
+        "x\U00013439",  # a format character new in Unicode 15: an older inbox saw it unassigned
     ],
 )
 def test_an_answers_words_are_handed_on_as_the_owner_left_them(words):
+    """What shows, and what a version has assigned, is the inbox's check (PROTOCOL.md): an
+    answer an inbox on any version let through is never refused here for it."""
     one = {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": words}
     assert client((200, {"answers": [one]})).answers() == [one]
 
@@ -450,17 +454,42 @@ def test_an_answers_words_are_handed_on_as_the_owner_left_them(words):
         {"answers": [{"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": ""}]},
         {
             "answers": [
-                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": " \n"}
-            ]
-        },
-        {
-            "answers": [
                 {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\x00"}
             ]
         },
         {
             "answers": [
                 {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "3\u202e00"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\u2066b"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\u200fb"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\ue000"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\u2028b"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\ud800"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\x85b"}
             ]
         },
         {
@@ -524,3 +553,25 @@ def test_the_inbox_is_asked_over_https_alone_and_a_token_follows_no_redirect():
     handlers = [type(h).__name__ for h in made.open.__self__.handlers]
     assert "_Stay" in handlers and "HTTPRedirectHandler" not in handlers
     assert inbox._Stay().redirect_request(None, None, 302, "Found", {}, "https://x/") is None
+
+
+def test_the_largest_item_fits_a_request_however_its_json_is_written():
+    """Any JSON writer may escape every character: a code point beyond the first plane is then
+    12 bytes (two \\u escapes). The largest item the protocol allows must still fit."""
+    far = "\U0001f600"
+    label = {"label": far * inbox.LIMITS["option_label"]}
+    options = [{"id": f"{n}" * inbox.LIMITS["option_id"], **label} for n in range(4)]
+    options[0]["text"] = {"prefill": far * inbox.LIMITS["text"]}
+    largest = inbox.checked(
+        {
+            "title": far * inbox.LIMITS["title"],
+            "body": far * inbox.LIMITS["body"],
+            "link": "https://" + far * (inbox.LIMITS["link"] - 8),
+            "options": options,
+            "urgent": True,
+            "expires": "2026-12-07T09:00:00Z",
+            "hold": inbox.LIMITS["hold_max"],
+        }
+    )
+    assert len(json.dumps(largest).encode()) <= inbox.LIMITS["request_bytes"]
+    assert len(json.dumps(largest, ensure_ascii=False).encode()) <= inbox.LIMITS["request_bytes"]

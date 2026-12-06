@@ -19,7 +19,7 @@ plain enough for `curl`.
 - `Authorization: Bearer <token>`: one token per agent. The token says which agent is calling. An
   agent reaches its own items and answers and nothing of another's.
 - Bodies and answers are JSON objects, UTF-8. A request with a body says
-  `Content-Type: application/json`. A request body is at most 65,536 bytes.
+  `Content-Type: application/json`. A request body is at most 131,072 bytes.
 - The name the owner sees beside an item is the inbox's own name for that token's agent. Nothing
   an agent sends can change whom an item appears to be from.
 
@@ -90,7 +90,7 @@ An id is 1 to 120 characters of `A-Z a-z 0-9 . _ : -`, the first a letter or a d
   "expires_slack": 3600,
   "result": 200,
   "wait_max": 55,
-  "request_bytes": 65536
+  "request_bytes": 131072
 }
 ```
 
@@ -153,8 +153,12 @@ holds up to that many seconds for the first one.
 An answer to an option that carries a text box also has `text`: the owner's words, as they left
 them, 1 to 3,000 characters with line ends kept, and something in them that shows as a title must
 (a line end or a tab alone shows nothing). The inbox checks them by the rule for an item's `body`,
-on its own side: a client takes any words that rule lets through, including code points its own
-Unicode version has not assigned.
+on its own Unicode version. A client checks only what reads the same on every version, so that it
+never refuses words an inbox let through: no control character but the line end, the carriage
+return and the tab; no surrogate, private use, line separator or paragraph separator; and no
+direction mark, override, embedding or isolate (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066
+to U+2069). What shows, and what a newer version has assigned, is the inbox's check. The agent
+puts the words through its own checks as well (rule 3 of "What an agent must do").
 
 An answer comes again on every call until it is taken.
 
@@ -244,5 +248,6 @@ A change that an older agent or inbox would misread is a new `/v2`. A field adde
 raises the client's minor version; an inbox that does not know it refuses it, by the rule above.
 
 - **1.1**: one option of an ask may carry a text box (`text`, with a `prefill`), and its answer
-  carries the owner's words (`text`). An inbox at 1.0 refuses an item that has it (400), and an
-  agent then asks without it.
+  carries the owner's words (`text`). A body may hold 3,000 characters, and a request 131,072
+  bytes. An inbox at 1.0 refuses (400) an item with a text box or a body over 1,500 characters;
+  an agent then asks within 1.0's limits.
