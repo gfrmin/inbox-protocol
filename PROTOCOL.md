@@ -116,6 +116,11 @@ What an agent can see of an item is one of six states.
 - **No answer means no.** Expiry never acts for the owner. An answer given before `expires`
   stands, even if its hold ends after.
 - **A closed item stays closed, and its id is spent.** To ask again, use a new id.
+  An id made from the content alone (`ident`) is spent too, so a thing that ends and then
+  happens again with the same words would show nothing the second time. An agent that tells of
+  something that can recur (an alert that clears and fires again, a daily list rerun, a note
+  that comes back) puts something into the content that a recurrence changes, such as when this
+  episode began. Or it keeps the ids it has closed, and adds a sequence to the next one.
 
 ## The calls
 
