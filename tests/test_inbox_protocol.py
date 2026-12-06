@@ -575,3 +575,17 @@ def test_the_largest_item_fits_a_request_however_its_json_is_written():
     )
     assert len(json.dumps(largest).encode()) <= inbox.LIMITS["request_bytes"]
     assert len(json.dumps(largest, ensure_ascii=False).encode()) <= inbox.LIMITS["request_bytes"]
+
+
+def test_a_full_call_of_answers_fits_what_the_client_reads():
+    """The inbox hands on at most LIMITS["answers"] in one call; at the most each can hold, with
+    every character escaped, they still fit the client's read."""
+    far = "\U0001f600"
+    one = {
+        "id": "x" * inbox.LIMITS["id"],
+        "option": "a" * inbox.LIMITS["option_id"],
+        "at": "2026-12-04T14:02:11Z",
+        "text": far * inbox.LIMITS["text"],
+    }
+    full = {"answers": [one] * inbox.LIMITS["answers"]}
+    assert len(json.dumps(full).encode()) <= inbox.RESPONSE_BYTES

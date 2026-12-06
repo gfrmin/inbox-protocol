@@ -44,6 +44,7 @@ LIMITS = {
     "expires_slack": 3600,
     "result": 200,
     "wait_max": 55,
+    "answers": 100,
     "request_bytes": 131072,
 }
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
@@ -55,6 +56,7 @@ STRICT = REFUSED | {"Cn"}  # the client refuses what its own Unicode version has
 ALLOWED = frozenset({"\u200c", "\u200d"})  # the joiners
 UNSEEN = frozenset({"Zs", "Mn", "Mc", "Me"})  # alone, these show nothing
 IN_BODY = frozenset({"\n", "\r", "\t"})
+RESPONSE_BYTES = 4_000_000  # the most of an answer read: holds a full call of answers
 # What the owner's words may not hold, by a rule that reads the same on every Unicode version:
 # these categories are fixed sets of code points, and the direction controls were all assigned
 # by Unicode 6.3. Whatever else an inbox lets through, on its own version, is taken.
@@ -240,7 +242,7 @@ class Inbox:
         request = urllib.request.Request(url, data, headers, method=method)
         try:
             with self.open(request, timeout=self.timeout + wait) as answer:
-                found = json.loads(answer.read(4_000_000))
+                found = json.loads(answer.read(RESPONSE_BYTES))
         except urllib.error.HTTPError as no:
             try:
                 said = json.loads(no.read(10_000))

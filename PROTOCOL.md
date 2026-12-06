@@ -90,6 +90,7 @@ An id is 1 to 120 characters of `A-Z a-z 0-9 . _ : -`, the first a letter or a d
   "expires_slack": 3600,
   "result": 200,
   "wait_max": 55,
+  "answers": 100,
   "request_bytes": 131072
 }
 ```
@@ -147,8 +148,9 @@ answer. An id the inbox never had is 404.
 ### `GET /v1/answers?wait=0..55`: what the owner chose
 
 `{"answers": [{"id": "...", "option": "...", "at": "2026-12-04T14:02:11Z"}, ...]}`: the answers of
-this agent's `answered` items, oldest first. `at` is when the owner chose. With `wait`, the call
-holds up to that many seconds for the first one.
+this agent's `answered` items, oldest first, at most 100 in one call: the rest come once those
+are taken. `at` is when the owner chose. With `wait`, the call holds up to that many seconds for
+the first one.
 
 An answer to an option that carries a text box also has `text`: the owner's words, as they left
 them, 1 to 3,000 characters with line ends kept, and something in them that shows as a title must
