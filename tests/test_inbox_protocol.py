@@ -95,7 +95,7 @@ def test_an_item_is_sent_without_what_is_only_a_default():
         {"title": "two\nlines"},
         {"title": "a\x00b"},
         {"title": 7},
-        {"title": "t", "body": "x" * 1501},
+        {"title": "t", "body": "x" * 3001},
         {"title": "t", "body": "a\vb"},
         {"title": "t\tu"},
         {"title": "   "},
@@ -126,6 +126,20 @@ def test_an_item_is_sent_without_what_is_only_a_default():
         {"title": "t", "expires": 1796374800},
         {"title": "t", "kind": "ask"},
         {"title": "t", "text": {"label": "Rewrite as"}},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": "words"}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "x", "max": 9}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "x" * 3001}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "a\x00b"}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": "a\u202eb"}}]},
+        {"title": "t", "options": [{"id": "a", "label": "L", "text": {"prefill": 7}}]},
+        {
+            "title": "t",
+            "options": [
+                {"id": "a", "label": "L", "text": {"prefill": ""}},
+                {"id": "b", "label": "M", "text": {"prefill": ""}},
+            ],
+        },
         ["title"],
     ],
 )
@@ -141,7 +155,7 @@ def test_what_the_inbox_would_refuse_is_said_before_the_wire(wrong):
 def test_the_edges_of_each_limit_are_allowed():
     most = {
         "title": "x" * 120,
-        "body": "ב" * 1500,
+        "body": "ב" * 3000,
         "link": "https://" + "x" * 292,
         "options": [{"id": "a" * 24, "label": "x" * 24}]
         + [{"id": f"o{n}", "label": "L"} for n in range(3)],
@@ -149,6 +163,13 @@ def test_the_edges_of_each_limit_are_allowed():
     }
     assert inbox.checked(most) == most
     assert inbox.checked({"title": "t", "body": "one\n\ntwo"})["body"] == "one\n\ntwo"
+
+
+@pytest.mark.parametrize("prefill", ["", "ב" * 3000, "Dear Ms Wong,\r\n\n\tThank you."])
+def test_one_option_may_carry_a_text_box_with_any_prefill_that_fits(prefill):
+    rewrite = {"id": "rewrite", "label": "Rewrite as", "text": {"prefill": prefill}}
+    ask = ASK | {"options": [*ASK["options"], rewrite]}
+    assert inbox.checked(ask) == ask
 
 
 def test_plain_makes_text_an_item_may_carry():
@@ -237,6 +258,7 @@ def test_an_id_made_from_the_content_changes_with_it_and_with_nothing_else():
         ("link", "https://agent.example/drafts/13"),
         ("options", list(reversed(ASK["options"]))),
         ("options", [{"id": "send", "label": "Send now"}, ASK["options"][1]]),
+        ("options", [{"id": "send", "label": "Send", "text": {"prefill": ""}}, ASK["options"][1]]),
         ("urgent", False),
         ("expires", "2026-12-07T09:00:01Z"),
         ("hold", 121),
@@ -405,10 +427,76 @@ def test_a_put_or_withdrawal_answered_with_no_state_is_try_again_later(found):
 
 
 @pytest.mark.parametrize(
+    "words",
+    [
+        "Dear Ms Wong,\n\nYes, from Monday.",
+        "ok",
+        "\u0378 kept",
+        "\u05e9\u05dc\u05d5\u05dd",
+        "x" * 3000,
+        "\u0897",  # unassigned on Unicode 15 (3.12), a combining mark on 16 (3.14): shows on one
+        "x\U00013439",  # a format character new in Unicode 15: an older inbox saw it unassigned
+    ],
+)
+def test_an_answers_words_are_handed_on_as_the_owner_left_them(words):
+    """What shows, and what a version has assigned, is the inbox's check (PROTOCOL.md): an
+    answer an inbox on any version let through is never refused here for it."""
+    one = {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": words}
+    assert client((200, {"answers": [one]})).answers() == [one]
+
+
+@pytest.mark.parametrize(
     "found",
     [
         {"answers": None},
         {"answers": [{"id": "a", "option": "send"}]},
+        {"answers": [{"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": 7}]},
+        {"answers": [{"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": ""}]},
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\x00"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "3\u202e00"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\u2066b"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\u200fb"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\ue000"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\u2028b"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\ud800"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "a\x85b"}
+            ]
+        },
+        {
+            "answers": [
+                {"id": "a", "option": "rewrite", "at": "2026-12-04T14:02:11Z", "text": "x" * 3001}
+            ]
+        },
         {"answers": [{"id": "a", "option": 1, "at": "2026-12-04T14:02:11Z"}]},
         {"answers": ["a"]},
         {},
@@ -465,3 +553,39 @@ def test_the_inbox_is_asked_over_https_alone_and_a_token_follows_no_redirect():
     handlers = [type(h).__name__ for h in made.open.__self__.handlers]
     assert "_Stay" in handlers and "HTTPRedirectHandler" not in handlers
     assert inbox._Stay().redirect_request(None, None, 302, "Found", {}, "https://x/") is None
+
+
+def test_the_largest_item_fits_a_request_however_its_json_is_written():
+    """Any JSON writer may escape every character: a code point beyond the first plane is then
+    12 bytes (two \\u escapes). The largest item the protocol allows must still fit."""
+    far = "\U0001f600"
+    label = {"label": far * inbox.LIMITS["option_label"]}
+    options = [{"id": f"{n}" * inbox.LIMITS["option_id"], **label} for n in range(4)]
+    options[0]["text"] = {"prefill": far * inbox.LIMITS["text"]}
+    largest = inbox.checked(
+        {
+            "title": far * inbox.LIMITS["title"],
+            "body": far * inbox.LIMITS["body"],
+            "link": "https://" + far * (inbox.LIMITS["link"] - 8),
+            "options": options,
+            "urgent": True,
+            "expires": "2026-12-07T09:00:00Z",
+            "hold": inbox.LIMITS["hold_max"],
+        }
+    )
+    assert len(json.dumps(largest).encode()) <= inbox.LIMITS["request_bytes"]
+    assert len(json.dumps(largest, ensure_ascii=False).encode()) <= inbox.LIMITS["request_bytes"]
+
+
+def test_a_full_call_of_answers_fits_what_the_client_reads():
+    """The inbox hands on at most LIMITS["answers"] in one call; at the most each can hold, with
+    every character escaped, they still fit the client's read."""
+    far = "\U0001f600"
+    one = {
+        "id": "x" * inbox.LIMITS["id"],
+        "option": "a" * inbox.LIMITS["option_id"],
+        "at": "2026-12-04T14:02:11Z",
+        "text": far * inbox.LIMITS["text"],
+    }
+    full = {"answers": [one] * inbox.LIMITS["answers"]}
+    assert len(json.dumps(full).encode()) <= inbox.RESPONSE_BYTES

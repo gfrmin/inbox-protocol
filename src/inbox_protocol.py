@@ -28,22 +28,24 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 LIMITS = {
     "id": 120,
     "title": 120,
-    "body": 1500,
+    "body": 3000,
     "link": 300,
     "options": 4,
     "option_id": 24,
     "option_label": 24,
+    "text": 3000,
     "hold_max": 3600,
     "hold_outward_min": 60,
     "expires_days": 30,
     "expires_slack": 3600,
     "result": 200,
     "wait_max": 55,
-    "request_bytes": 65536,
+    "answers": 100,
+    "request_bytes": 131072,
 }
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
 OPTION_RE = re.compile(r"[a-z0-9-]{1,24}")
@@ -54,6 +56,12 @@ STRICT = REFUSED | {"Cn"}  # the client refuses what its own Unicode version has
 ALLOWED = frozenset({"\u200c", "\u200d"})  # the joiners
 UNSEEN = frozenset({"Zs", "Mn", "Mc", "Me"})  # alone, these show nothing
 IN_BODY = frozenset({"\n", "\r", "\t"})
+RESPONSE_BYTES = 4_000_000  # the most of an answer read: holds a full call of answers
+# What the owner's words may not hold, by a rule that reads the same on every Unicode version:
+# these categories are fixed sets of code points, and the direction controls were all assigned
+# by Unicode 6.3. Whatever else an inbox lets through, on its own version, is taken.
+NEVER = frozenset({"Cc", "Cs", "Co", "Zl", "Zp"})
+DIRECTION = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 EXPIRES = "%Y-%m-%dT%H:%M:%SZ"
 EXPIRES_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 DEFAULTS = {"body": "", "link": None, "options": [], "urgent": False, "expires": None, "hold": 0}
@@ -106,14 +114,35 @@ def _text(value: object, what: str, limit: int, lines: bool = False, least: int 
 
 
 def _option(value: object) -> dict:
-    if not isinstance(value, Mapping) or set(value) != {"id", "label"}:
-        raise ValueError("an option is an id and a label")
+    if not isinstance(value, Mapping) or set(value) - {"text"} != {"id", "label"}:
+        raise ValueError("an option is an id and a label, and may carry text")
     if not isinstance(value["id"], str) or not OPTION_RE.fullmatch(value["id"]):
         raise ValueError("an option's id is 1 to 24 of a-z, 0-9 and -")
     label = _text(value["label"], "label", LIMITS["option_label"])
     if not visible(label):
         raise ValueError("label: something that shows")
-    return {"id": value["id"], "label": label}
+    if "text" not in value:
+        return {"id": value["id"], "label": label}
+    box = value["text"]
+    if not isinstance(box, Mapping) or set(box) != {"prefill"}:
+        raise ValueError("an option's text is a prefill")
+    prefill = _text(box["prefill"], "prefill", LIMITS["text"], lines=True, least=0)
+    return {"id": value["id"], "label": label, "text": {"prefill": prefill}}
+
+
+def _words(value: object) -> bool:
+    """Whether an answer's text is what an inbox may hand on. The inbox checks the owner's words
+    by the rule for a body, on its own Unicode version; this checks only what reads the same on
+    every version (`NEVER`, `DIRECTION`), so an answer an inbox let through is never refused
+    here for a code point the two versions see differently."""
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= LIMITS["text"]
+        and all(
+            c in IN_BODY or (c not in DIRECTION and unicodedata.category(c) not in NEVER)
+            for c in value
+        )
+    )
 
 
 def checked(item: Mapping) -> dict:
@@ -155,6 +184,8 @@ def checked(item: Mapping) -> dict:
     }
     if len({o["id"] for o in found["options"]}) != len(found["options"]):
         raise ValueError("options: each id once")
+    if sum("text" in o for o in found["options"]) > 1:
+        raise ValueError("options: text on one at most")
     return {k: v for k, v in found.items() if k == "title" or v != DEFAULTS[k]}
 
 
@@ -211,7 +242,7 @@ class Inbox:
         request = urllib.request.Request(url, data, headers, method=method)
         try:
             with self.open(request, timeout=self.timeout + wait) as answer:
-                found = json.loads(answer.read(4_000_000))
+                found = json.loads(answer.read(RESPONSE_BYTES))
         except urllib.error.HTTPError as no:
             try:
                 said = json.loads(no.read(10_000))
@@ -266,12 +297,15 @@ class Inbox:
             raise
 
     def answers(self, wait: int = 0) -> list[dict]:
-        """What the owner chose and this agent has not taken, oldest first: {id, option, at}. Each
-        comes again until it is taken, so act by its id: acted on already, it is only taken."""
+        """What the owner chose and this agent has not taken, oldest first: {id, option, at}, and
+        `text`, the owner's words, when the option chosen carries a text box. Each comes again
+        until it is taken, so act by its id: acted on already, it is only taken."""
         held = min(max(wait, 0), LIMITS["wait_max"])
         found = self._call("GET", "answers", wait=held).get("answers")
         whole = isinstance(found, list) and all(
-            isinstance(a, dict) and all(isinstance(a.get(k), str) for k in ("id", "option", "at"))
+            isinstance(a, dict)
+            and all(isinstance(a.get(k), str) for k in ("id", "option", "at"))
+            and ("text" not in a or _words(a["text"]))
             for a in found
         )
         if not whole:
