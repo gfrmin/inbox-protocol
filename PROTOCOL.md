@@ -208,6 +208,16 @@ id the inbox never had is 404; an item that is not `answered` or `taken` is 409.
 7. **Put no secret in an item.** A title travels to the owner's phone through a push service.
 8. **Withdraw what no longer needs the owner**, however that came about: the world changed, or
    they decided on the agent's own page.
+9. **Ask what needs an answer.** A question for the owner is an ask, with the options they
+   would choose from, and a text box when the answer is words, such as terms, a price or a
+   reply. A tell is for what they should know and need not answer: a tell that ends in a
+   question leaves them no way to answer it on the page.
+10. **Put only what needs the owner.** What the agent does by itself, such as a sale it fulfils or
+    a step that went as planned, is not an item. It may go in one summary a day, or nowhere. Put
+    it when it goes wrong, or when only the owner can do the next step.
+11. **One item for one thing.** When what the agent would say about a thing changes (a later
+    draft, a new state, a reminder), it puts the new item and withdraws the old one in the same
+    run, so that the page shows each thing once.
 
 A run, in order:
 
