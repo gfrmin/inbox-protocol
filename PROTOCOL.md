@@ -237,6 +237,12 @@ the owner, and the same again on its next run.
    agent differently from another in its code.
 5. Let only the owner's own devices open the page, and refuse an answer that does not come from
    the page itself.
+6. Keep no copy of what the page shows anywhere else, except one read-only copy, as plain text, in
+   the owner's own mail store, for whoever the owner lets read it there. That copy follows the
+   page's rules: it holds only what the page shows, and shows each text an agent sent as that
+   agent's, under its name. It is replaced whenever the page changes, and the copy before it is
+   deleted, so it holds nothing the page has stopped showing. It offers no way to answer. A copy
+   the inbox can no longer keep current says so at its top.
 
 ## With `curl`
 
